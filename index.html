@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent HQ Live — an open agentic website</title>
+<style>
+:root{--bg:#171310;--card:#241d17;--ink:#f3e9dc;--mut:#b8a88f;--acc:#ffb454;--acc2:#7fd4a8;--line:#3d3226}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:20px;max-width:980px;margin:auto}h1{margin:0;font-size:30px}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:720px;line-height:1.5}
+main{max-width:980px;margin:auto;padding:0 20px 40px;display:grid;grid-template-columns:1fr 320px;gap:16px}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.agents{display:flex;flex-wrap:wrap;gap:8px}.agent{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--mut);transition:.2s}
+.agent.on{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+#log{display:flex;flex-direction:column;gap:10px;min-height:260px;max-height:52vh;overflow:auto}
+.msg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;line-height:1.55;white-space:pre-wrap}
+.msg b{color:var(--acc2)}.msg.me{align-self:flex-end;background:#2e2418}.msg.me b{color:var(--acc)}
+.row{display:flex;gap:8px;margin-top:12px}input,select{flex:1;background:#171310;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:11px;font-size:15px;min-width:0}
+button{background:var(--acc);border:0;border-radius:10px;padding:11px 18px;font-weight:700;cursor:pointer;color:#241a08}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
+#trace{font:12px/1.7 ui-monospace,monospace;color:var(--mut);max-height:300px;overflow:auto;white-space:pre-wrap}
+label{font-size:13px;color:var(--mut);display:block;margin:10px 0 4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.chip{font-size:13px;padding:7px 11px}
+footer{max-width:980px;margin:auto;padding:0 20px 30px;color:var(--mut);font-size:13px;line-height:1.6}
+code{color:var(--acc2)}a{color:var(--acc)}
+</style></head><body>
+<header><h1>🏢 Agent <span>HQ Live</span></h1>
+<p class="sub">An <b>open agentic website</b>: this page publishes a portable multi-agent network
+(<a href="./agent-manifest.json">agent-manifest.json</a> → <a href="./agent-network.json">agent-network.json</a>)
+and runs it entirely in your browser with <a href="./runtime.js">runtime.js</a>.
+The captain delegates to specialists, every step is traced, peer agent sites load only with your consent,
+and your API key (optional BYOK) never leaves this tab. Works offline with local deterministic agents.</p>
+<div class="agents" id="agents"></div></header>
+<main>
+<section class="card"><div id="log"></div>
+<div class="chips">
+<button class="ghost chip" data-q="Plan a launch for a small bakery app">🗓 Plan a launch</button>
+<button class="ghost chip" data-q="Calculate 240*0.15+89 and review the risks">🧮 Compute + risks</button>
+<button class="ghost chip" data-q="Brainstorm names for a coffee subscription">💡 Brainstorm</button>
+<button class="ghost chip" data-q="Write a short email announcing our beta">✍️ Draft email</button>
+</div>
+<div class="row"><input id="q" placeholder="Ask the headquarters… (try: plan + calculate + risks)" autocomplete="off">
+<button id="send">Send</button></div></section>
+<aside>
+<div class="card"><b>Execution trace</b><div id="trace">runtime ready.</div></div>
+<div class="card" style="margin-top:16px"><b>Settings · BYOK (optional)</b>
+<label>OpenAI-compatible endpoint</label><input id="endpoint" placeholder="https://api.openai.com/v1">
+<label>Model</label><input id="model" placeholder="gpt-4o-mini">
+<label>API key (memory only, never stored)</label><input id="key" type="password" placeholder="sk-…">
+<label>Load a peer agent site (manifest URL)</label>
+<div class="row"><input id="peer" placeholder="https://peer.example/agent-manifest.json"><button class="ghost" id="loadPeer">Load</button></div>
+<p style="color:var(--mut);font-size:13px;line-height:1.5">Peer networks run in <i>your</i> browser after consent.
+Private context is deny-by-default; keys are never shared with peers.</p></div>
+</aside></main>
+<footer>Conforms to the Worldwide Agentic Web MVP profile 0.3: data-only network definition, browser execution,
+pluggable inference, manifest + peer policy, consent &amp; execution limits. MIT licensed, open source.</footer>
+<script type="module">
+import { runNetwork, loadPeer, validateNetwork } from "./runtime.js";
+let net = await (await fetch("./agent-network.json")).json();
+const $ = (id) => document.getElementById(id);
+const log = $("log"), trace = $("trace");
+function renderAgents(active = []) {
+  $("agents").innerHTML = net.tools.map(a =>
+    `<span class="agent ${active.includes(a.name) ? "on" : ""}" title="${a.function?.description || ""}">${a.name === net.metadata.front_agent ? "👑 " : ""}${a.name}</span>`).join("");
+}
+function add(who, text, me = false) {
+  const d = document.createElement("div"); d.className = "msg" + (me ? " me" : "");
+  d.innerHTML = `<b>${who}</b>\n` + text.replace(/</g, "&lt;").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+}
+function tr(e) { trace.textContent += `\n[${e.agent}] ${e.event}: ${e.detail}`; trace.scrollTop = trace.scrollHeight; }
+renderAgents();
+add("captain", "Headquarters open. Eight agents on duty, running in your browser. Ask me anything — I'll delegate and show my work.");
+async function ask(q) {
+  if (!q.trim()) return;
+  add("you", q, true); $("q").value = "";
+  const cfg = { endpoint: $("endpoint").value.trim(), model: $("model").value.trim() || "gpt-4o-mini", key: $("key").value.trim() };
+  try {
+    const r = await runNetwork(net, q, cfg, (e) => { tr(e); if (e.event === "delegates") renderAgents(e.detail.split(", ")); });
+    for (const p of r.parts) add(p.agent, p.out);
+    add("captain", `Done in ${r.ms}ms via ${r.specialists.join(" + ")}. Trace on the right shows every delegation.`);
+  } catch (err) { add("captain", "⚠️ " + err.message); }
+  setTimeout(() => renderAgents(), 2500);
+}
+$("send").onclick = () => ask($("q").value);
+$("q").onkeydown = (e) => { if (e.key === "Enter") ask($("q").value); };
+document.querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.dataset.q));
+$("loadPeer").onclick = async () => {
+  const url = $("peer").value.trim(); if (!url) return;
+  try {
+    const { manifest, net: peerNet } = await loadPeer(url, async (msg) => confirm(msg));
+    net = peerNet; renderAgents();
+    add("captain", `Peer network "${manifest.name}" loaded and validated (${net.tools.length} agents). It now runs in your browser; ask away.`);
+    tr({ agent: "runtime", event: "peer-loaded", detail: manifest.name });
+  } catch (err) { add("captain", "⚠️ Peer load failed: " + err.message); }
+};
+console.log("network validation:", validateNetwork(net));
+</script></body></html>
