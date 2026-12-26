@@ -12,35 +12,39 @@ export function validateNetwork(net) {
   if (!net || !Array.isArray(net.tools)) return ["network.tools must be an array"];
   const names = new Set();
   for (const a of net.tools) {
-    if (!a.name) errors.push("agent missing name");
+    if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(a.name || "")) errors.push("agent missing name");
+    if(a.toolbox && (a.name !== "website_calculate" || a.toolbox !== "website_calculate")) errors.push("unsupported toolbox");
+    if(a.class) errors.push("remote coded tools are not supported");
     if (names.has(a.name)) errors.push(`duplicate agent: ${a.name}`);
     names.add(a.name);
   }
   const front = net.metadata?.front_agent;
-  if (!front || !names.has(front)) errors.push(`front agent missing: ${front}`);
+  if (!front || !names.has(front) || net.tools.find(a=>a.name===front)?.toolbox) errors.push(`front agent missing: ${front}`);
   for (const a of net.tools)
     for (const t of a.tools || [])
-      if (typeof t === "string" && !names.has(t) && !t.startsWith("http"))
+      if (typeof t !== "string" || (!names.has(t) && t !== "website_calculate"))
         errors.push(`${a.name} references unknown agent: ${t}`);
   return errors;
 }
 
 // Safe arithmetic evaluator (recursive descent, no eval)
 export function calculate(expr) {
-  const s = String(expr).replace(/[^0-9+\-*/().% ]/g, "");
+  const s = String(expr).replace(/\s+/g, "");
+  if (s.length > 256 || !/^[0-9+\-*/().%]+$/.test(s)) throw new Error("invalid expression");
   let i = 0;
   const peek = () => s[i];
   function parseExpr() { let v = parseTerm(); while (peek() === "+" || peek() === "-") { const op = s[i++]; const r = parseTerm(); v = op === "+" ? v + r : v - r; } return v; }
   function parseTerm() { let v = parseFactor(); while (peek() === "*" || peek() === "/" || peek() === "%") { const op = s[i++]; const r = parseFactor(); v = op === "*" ? v * r : op === "/" ? v / r : v % r; } return v; }
   function parseFactor() {
     while (peek() === " ") i++;
-    if (peek() === "(") { i++; const v = parseExpr(); if (peek() === ")") i++; return v; }
+    if (peek() === "(") { i++; const v = parseExpr(); if (peek() !== ")") throw new Error("missing closing parenthesis"); i++; return v; }
     if (peek() === "-") { i++; return -parseFactor(); }
     let num = ""; while (i < s.length && /[0-9.]/.test(s[i])) num += s[i++];
-    if (!num) throw new Error("expected number at " + i);
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(num)) throw new Error("expected number at " + i);
     return parseFloat(num);
   }
   const v = parseExpr();
+  if (i !== s.length) throw new Error("unexpected token");
   if (!Number.isFinite(v)) throw new Error("non-finite result");
   return Math.round(v * 1e10) / 1e10;
 }
@@ -56,7 +60,7 @@ const ROUTES = [
 ];
 
 export function route(message, net) {
-  const names = new Set(net.tools.map((a) => a.name));
+  const names = new Set(net.tools.filter(a=>!a.toolbox).map((a) => a.name));
   const picked = [];
   for (const [agent, re] of ROUTES) if (re.test(message) && names.has(agent)) picked.push(agent);
   return picked.length ? picked.slice(0, 3) : ["researcher", "planner"].filter((a) => names.has(a));
@@ -81,8 +85,11 @@ function localWork(agent, message) {
 }
 
 async function byokChat(cfg, system, user) {
+  const endpoint = new URL(cfg.endpoint);
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("HTTPS model endpoint required");
   const res = await fetch(cfg.endpoint.replace(/\/$/, "") + "/chat/completions", {
     method: "POST",
+    redirect: "error", credentials: "omit", signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
     body: JSON.stringify({ model: cfg.model, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
   });
@@ -97,10 +104,11 @@ export async function runNetwork(net, message, cfg = {}, onTrace = () => {}) {
   const byName = Object.fromEntries(net.tools.map((a) => [a.name, a]));
   const front = byName[net.metadata.front_agent];
   const started = Date.now();
-  const limit = net.limits?.max_invocations ?? 12;
+  const limit = Math.min(12, Math.max(0, net.limits?.max_invocations ?? 12));
   let invocations = 0;
   onTrace({ agent: front.name, event: "received", detail: message });
-  const specialists = route(message, net);
+  const specialists = route(message, net).filter(name => (front.tools || []).includes(name));
+  if (!specialists.length) specialists.push(front.name);
   onTrace({ agent: front.name, event: "delegates", detail: specialists.join(", ") });
   const parts = [];
   for (const name of specialists) {
@@ -109,7 +117,13 @@ export async function runNetwork(net, message, cfg = {}, onTrace = () => {}) {
     const agent = byName[name];
     onTrace({ agent: name, event: "working", detail: agent.function?.description || "" });
     let out;
-    if (cfg.key && cfg.endpoint) {
+    if (name === "analyst" && agent.tools?.includes("website_calculate")) {
+      const match = message.match(/\d[\d.\s+\-*/()%]*/);
+      if (match) {
+        try { const value = calculate(match[0]); onTrace({agent:name,event:"site-action",detail:"website_calculate → " + value}); out = "Computed locally: " + match[0].trim() + " = **" + value + "**."; } catch {}
+      }
+    }
+    if (out !== undefined) { /* grounded calculator result */ } else if (cfg.key && cfg.endpoint) {
       try { out = await byokChat(cfg, agent.instructions || "", message); }
       catch (e) { out = localWork(name, message) + `\n_(BYOK failed: ${e.message}; answered locally.)_`; }
     } else out = localWork(name, message);
@@ -122,15 +136,35 @@ export async function runNetwork(net, message, cfg = {}, onTrace = () => {}) {
 
 // Peer loading with consent: fetch manifest -> network, validate, return it.
 // Private context (sly_data) is deny-by-default and never sent to peers.
-export async function loadPeer(manifestUrl, confirmFn) {
-  const manifest = await (await fetch(manifestUrl)).json();
-  const entry = manifest.networks?.[0];
-  if (!entry) throw new Error("peer manifest has no networks");
-  const ok = await confirmFn(`Load peer agent network "${entry.name}" from ${new URL(manifestUrl).origin}? It will run in YOUR browser. Your keys and private context are never shared.`);
-  if (!ok) throw new Error("peer load declined by user");
-  const netUrl = new URL(entry.definition, manifestUrl).href;
-  const net = await (await fetch(netUrl)).json();
+export async function loadPeer(peerUrl, confirmFn) {
+  const requested = new URL(peerUrl);
+  if (requested.protocol !== "https:" || requested.username || requested.password) throw new Error("HTTPS peer URL required");
+  const explicitManifest = requested.pathname.endsWith("/agent-manifest.json");
+  const networkName = explicitManifest ? null : decodeURIComponent(requested.pathname.split("/").pop());
+  if (!explicitManifest && !networkName) throw new Error("Specify an exact network URL");
+  const manifestUrl = explicitManifest ? requested : new URL("./agent-manifest.json", requested);
+  async function read(url, purpose) {
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("HTTPS peer URL required");
+    if (!await confirmFn("Contact " + url.origin + " to " + purpose + "? No key or private context is sent.")) throw new Error("peer load declined by user");
+    const response = await fetch(url.href,{credentials:"omit",redirect:"error",signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw new Error("Peer HTTP " + response.status);
+    const raw = await response.text();
+    if (raw.length > 500000) throw new Error("Peer file too large");
+    return JSON.parse(raw);
+  }
+  const manifest = await read(manifestUrl,"retrieve its manifest");
+  const entries = manifest.networks;
+  if (!Array.isArray(entries) || !entries.length) throw new Error("peer manifest has no networks");
+  const entry = networkName ? entries.find(e=>e.name===networkName) : entries.length===1 ? entries[0] : null;
+  if (!entry) throw new Error("Specify an exact named network URL");
+  const front = entry.front_man || entry.front_agent;
+  const definition = entry.hocon || entry.definition;
+  if (!front || typeof definition!=="string") throw new Error("peer manifest is incomplete");
+  const raw = await read(new URL(definition,manifestUrl),"retrieve network " + entry.name);
+  // No remote code, tool calls, credentials or private context are imported.
+  const net = {...raw, metadata:{...raw.metadata, front_agent:front}};
+  if(net.tools?.some(a=>a.toolbox && a.name!=="website_calculate")) throw new Error("unsupported peer toolbox");
   const errors = validateNetwork(net);
   if (errors.length) throw new Error("peer network invalid: " + errors.join("; "));
-  return { manifest, net };
+  return {manifest,net};
 }

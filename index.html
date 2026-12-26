@@ -28,7 +28,7 @@ code{color:var(--acc2)}a{color:var(--acc)}
 (<a href="./agent-manifest.json">agent-manifest.json</a> → <a href="./agent-network.json">agent-network.json</a>)
 and runs it entirely in your browser with <a href="./runtime.js">runtime.js</a>.
 The captain delegates to specialists, every step is traced, peer agent sites load only with your consent,
-and your API key (optional BYOK) never leaves this tab. Works offline with local deterministic agents.</p>
+and your optional API key is sent only to the HTTPS model endpoint you select. Works offline with local deterministic agents.</p>
 <div class="agents" id="agents"></div></header>
 <main>
 <section class="card"><div id="log"></div>
@@ -38,8 +38,8 @@ and your API key (optional BYOK) never leaves this tab. Works offline with local
 <button class="ghost chip" data-q="Brainstorm names for a coffee subscription">💡 Brainstorm</button>
 <button class="ghost chip" data-q="Write a short email announcing our beta">✍️ Draft email</button>
 </div>
-<div class="row"><input id="q" placeholder="Ask the headquarters… (try: plan + calculate + risks)" autocomplete="off">
-<button id="send">Send</button></div></section>
+<div class="row"><input id="q" data-agent-check="input" placeholder="Ask the headquarters… (try: plan + calculate + risks)" autocomplete="off">
+<button id="send" data-agent-check="send">Send</button></div></section>
 <aside>
 <div class="card"><b>Execution trace</b><div id="trace">runtime ready.</div></div>
 <div class="card" style="margin-top:16px"><b>Settings · BYOK (optional)</b>
@@ -47,11 +47,11 @@ and your API key (optional BYOK) never leaves this tab. Works offline with local
 <label>Model</label><input id="model" placeholder="gpt-4o-mini">
 <label>API key (memory only, never stored)</label><input id="key" type="password" placeholder="sk-…">
 <label>Load a peer agent site (manifest URL)</label>
-<div class="row"><input id="peer" placeholder="https://peer.example/agent-manifest.json"><button class="ghost" id="loadPeer">Load</button></div>
+<div class="row"><input id="peer" placeholder="https://peer.example/network-name"><button class="ghost" id="loadPeer">Load</button></div>
 <p style="color:var(--mut);font-size:13px;line-height:1.5">Peer networks run in <i>your</i> browser after consent.
 Private context is deny-by-default; keys are never shared with peers.</p></div>
 </aside></main>
-<footer>Conforms to the Worldwide Agentic Web MVP profile 0.3: data-only network definition, browser execution,
+<footer>Built toward the Worldwide Agentic Web MVP profile: data-only network definition, browser execution,
 pluggable inference, manifest + peer policy, consent &amp; execution limits. MIT licensed, open source.</footer>
 <script type="module">
 import { runNetwork, loadPeer, validateNetwork } from "./runtime.js";
@@ -59,12 +59,18 @@ let net = await (await fetch("./agent-network.json")).json();
 const $ = (id) => document.getElementById(id);
 const log = $("log"), trace = $("trace");
 function renderAgents(active = []) {
-  $("agents").innerHTML = net.tools.map(a =>
-    `<span class="agent ${active.includes(a.name) ? "on" : ""}" title="${a.function?.description || ""}">${a.name === net.metadata.front_agent ? "👑 " : ""}${a.name}</span>`).join("");
+  $("agents").replaceChildren(...net.tools.filter(a=>!a.toolbox).map(a => {
+    const span=document.createElement("span");
+    span.className="agent"+(active.includes(a.name)?" on":"");
+    span.title=a.function?.description||"";
+    span.textContent=(a.name===net.metadata.front_agent?"👑 ":"")+a.name;
+    return span;
+  }));
 }
 function add(who, text, me = false) {
   const d = document.createElement("div"); d.className = "msg" + (me ? " me" : "");
-  d.innerHTML = `<b>${who}</b>\n` + text.replace(/</g, "&lt;").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const b=document.createElement("b"); b.textContent=who;
+  d.append(b,document.createTextNode("\n"+String(text)));
   log.appendChild(d); log.scrollTop = log.scrollHeight;
 }
 function tr(e) { trace.textContent += `\n[${e.agent}] ${e.event}: ${e.detail}`; trace.scrollTop = trace.scrollHeight; }

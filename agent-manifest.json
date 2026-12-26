@@ -1,1 +1,54 @@
-{"description":"A portable multi-agent headquarters that runs entirely in your browser: a captain delegates to specialist agents, every step is traced, and peer agent sites can be loaded with your consent.","inference":{"byok":{"key_storage":"memory-only","protocol":"openai-compatible","user_supplied_key":true},"default":"local-deterministic"},"license":"MIT","name":"Agent HQ Live","networks":[{"capabilities":["delegation","local-tools","byok-llm","peer-loading","execution-trace"],"definition":"./agent-network.json","description":"Eight specialist agents coordinated by a captain: research, code, data, writing, planning, review.","front_agent":"captain","name":"agent-hq","runtime":"./runtime.js"}],"peer_policy":{"allowed_origins":["*"],"private_context":"deny-by-default","require_user_consent":true},"spec":"worldwide-agentic-web-mvp/0.3","version":"1.0.0"}
+{
+  "description": "A portable multi-agent headquarters that runs entirely in your browser: a captain delegates to specialist agents, every step is traced, and peer agent sites can be loaded with your consent.",
+  "inference": {
+    "byok": {
+      "key_storage": "memory-only",
+      "protocol": "openai-compatible",
+      "user_supplied_key": true
+    },
+    "default": "local-deterministic"
+  },
+  "license": "MIT",
+  "name": "Agent HQ Live",
+  "networks": [
+    {
+      "capabilities": [
+        "delegation",
+        "local-tools",
+        "byok-llm",
+        "peer-loading",
+        "execution-trace"
+      ],
+      "definition": "./agent-network.json",
+      "description": "Eight specialist agents coordinated by a captain: research, code, data, writing, planning, review.",
+      "front_agent": "captain",
+      "name": "agent-hq",
+      "runtime": "./runtime.js",
+      "front_man": "captain",
+      "hocon": "./agent-network.json",
+      "sample_queries": [
+        "Calculate 240*0.15+89 and review the risks",
+        "Plan a launch for a small bakery app"
+      ]
+    }
+  ],
+  "peer_policy": {
+    "mode": "open",
+    "require_user_consent": true,
+    "private_context": "deny-by-default"
+  },
+  "spec": "worldwide-agentic-web-mvp/0.3",
+  "version": "1.0.0",
+  "actions": {
+    "agentTools": [
+      "calculate"
+    ],
+    "catalog": [
+      {
+        "name": "calculate",
+        "effect": "read",
+        "description": "Evaluate an arithmetic expression locally without sending data anywhere."
+      }
+    ]
+  }
+}
